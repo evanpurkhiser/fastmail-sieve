@@ -11,7 +11,8 @@ project from any subdirectory, or use `-C DIR`; a parent directory is only
 used if you own it and it is not world-writable (so a shared `/tmp` can never
 supply rules), otherwise run from the project itself or use `-C`. An optional
 `fastmail-sieve.toml` in the project root can set `rules-dir` and
-`variables-file`; both must be relative paths that stay inside the project.
+`variables-file`; both must be relative paths that stay inside the project. A rules file that is a
+symlink to somewhere outside the project is refused.
 
 ## Splitting a long file
 
@@ -71,7 +72,9 @@ address :domain :matches "from" [
 `lint --fix` adds a `"*.chase.com"` entry after each plain domain, so Fastmail
 gets exact `:matches` globs with no regex to compile. `lint` reports a list that
 is missing entries, a `*.domain` entry with no `domain` entry, and the comment
-on any other kind of test. Lists without the comment are never changed, so use
+on any other kind of test. The list can only hold quoted domains and `#`
+comments, and its closing `]` goes on a line of its own; `lint` reports anything
+else and `--fix` leaves that list alone. Lists without the comment are never changed, so use
 a separate `address :domain :is` test for a domain that must not match its
 subdomains. A `*.tld` entry (such as `"*.sncf"`) is allowed on its own, and a
 glob entry with other wildcards is left as it is.

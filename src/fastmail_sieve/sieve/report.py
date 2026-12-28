@@ -8,10 +8,9 @@ from rich.console import Group
 from rich.padding import Padding
 from rich.table import Table
 from rich.text import Text
-from sievelib.parser import Parser
 
-from fastmail_sieve.sieve import lint as check_sieve
 from fastmail_sieve.sieve import wording as ex
+from fastmail_sieve.sieve.lint import FASTMAIL_REQUIRE, parse
 from fastmail_sieve.sieve.script import (
     BLOCK_NAMES,
     mentions_end,
@@ -317,12 +316,10 @@ def _runs_after_ui(source):
 
 
 def _fragment_rules(name, text, docs):
-    parser = Parser()
-    if not parser.parse(check_sieve.FASTMAIL_REQUIRE + text):
-        raise ValueError(f"{name}: {parser.error}")
+    parsed = parse(FASTMAIL_REQUIRE + text, name)
     source = _source(name)
     rules = []
-    for command in parser.result:
+    for command in parsed:
         if command.name != "require":
             rules.extend(_Builder(source, _heading(command), docs).run(command))
     return rules
@@ -339,11 +336,9 @@ def _ui_rule(command, title, docs):
 
 
 def _ui_rules(scratch_text, docs):
-    parser = Parser()
-    if not parser.parse(scratch_text):
-        raise ValueError(parser.error)
+    parsed = parse(scratch_text)
     rules = []
-    for command in parser.result:
+    for command in parsed:
         title = ex._ui_rule_title(command)
         if title is not None:
             rules.extend(_ui_rule(command, title, docs))
@@ -351,12 +346,8 @@ def _ui_rules(scratch_text, docs):
 
 
 def disabled_ui_rules(scratch_text):
-    parser = Parser()
-    if not parser.parse(scratch_text):
-        raise ValueError(parser.error)
-    return [
-        title for command in parser.result for title in ex.disabled_ui_titles(command)
-    ]
+    parsed = parse(scratch_text)
+    return [title for command in parsed for title in ex.disabled_ui_titles(command)]
 
 
 def _body_key(rule):
@@ -392,22 +383,39 @@ def _overlap_sender(custom, ui):
     return None
 
 
+def _sufficient_values(cond):
+    """What a rule compares against in a condition that is enough on its own."""
+    if cond is None or cond[0] not in ("leaf", "any"):
+        return []
+    if cond[0] == "leaf":
+        return [value.lower() for value in getattr(cond[1], "values", [])]
+    return [value for child in cond[1] for value in _sufficient_values(child)]
+
+
 def _overlap_reason(custom, ui):
-    """(short text, sentence subject) for what the two rules both match, or None."""
+    """(short text, sentence subject, whether your rule always matches it) for what
+    the two rules both match, or None."""
     sender = _overlap_sender(custom, ui)
     if sender is not None:
-        return sender, f"mail from {sender}"
+        always = sender in _sufficient_values(custom.cond)
+        return sender, f"mail from {sender}", always
     if custom.search and custom.search == ui.search:
         same = f"the same search ({custom.search_text})"
-        return same, same
+        return same, same, custom.cond is not None and custom.cond[0] == "leaf"
     return None
 
 
-def _note_overlap(custom, ui, reason, custom_first):
-    if custom_first:
-        effect = f"rule {ui.number} never applies" if custom.stops else "both apply"
-    else:
+def _note_overlap(custom, ui, reason, always, custom_first):
+    if not custom_first:
         effect = f"rule {custom.number} runs after rule {ui.number}"
+    elif custom.stops:
+        effect = f"rule {ui.number} " + (
+            "never applies"
+            if always
+            else f"applies only when rule {custom.number} does not"
+        )
+    else:
+        effect = "both apply" if always else "both may apply"
     lower, higher = sorted((custom, ui), key=lambda rule: rule.number)
     text = (
         f"rule {lower.number} ({_source_label(lower)}) vs rule {higher.number} "
@@ -429,12 +437,21 @@ def _warn_overlaps(rules):
             found = _overlap_reason(custom, ui)
             if found is None:
                 continue
-            reason, subject = found
+            reason, subject, always = found
             first = not _runs_after_ui(custom.source)
-            _note_overlap(custom, ui, reason, first)
+            _note_overlap(custom, ui, reason, always, first)
             there = f"rule {ui.number} ({ui.title})"
             here = f"rule {custom.number} ({custom.title})"
-            if first and custom.stops:
+            if first and custom.stops and not always:
+                custom.warnings.append(
+                    f"❗ {subject} also matches {there}, which applies only when "
+                    "this rule does not"
+                )
+                ui.warnings.append(
+                    f"❗ {subject} also matches {here}: this one applies only when "
+                    "that rule does not"
+                )
+            elif first and custom.stops:
                 custom.warnings.append(
                     f"❗ {subject} also matches {there}, which never applies"
                 )
@@ -442,8 +459,9 @@ def _warn_overlaps(rules):
                     f"❗ never applies to {subject}: {here} stops it first"
                 )
             elif first:
-                custom.warnings.append(f"❗ {subject} also matches {there}: both apply")
-                ui.warnings.append(f"❗ {subject} also matches {here}: both apply")
+                both = "both apply" if always else "both may apply"
+                custom.warnings.append(f"❗ {subject} also matches {there}: {both}")
+                ui.warnings.append(f"❗ {subject} also matches {here}: {both}")
             else:
                 custom.warnings.append(
                     f"❗ {subject} also matches {there}, which runs first"
@@ -471,11 +489,9 @@ def build_rules(fragments, scratch_text, docs=None):
 
 
 def build_full_rules(text, docs=None):
-    parser = Parser()
-    if not parser.parse(text):
-        raise ValueError(parser.error)
+    parsed = parse(text)
     rules, block, inside, last_heading = [], 0, False, None
-    for command in parser.result:
+    for command in parsed:
         if command.name == "require":
             continue
         for heading in ex.headings(command):

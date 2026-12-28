@@ -85,13 +85,19 @@ def store_keychain(username, token, cookie):
         ) from error
 
 
+def _trimmed(value):
+    return value.strip() if isinstance(value, str) else value
+
+
 def _session(token, cookie, username=None):
+    token, cookie = _trimmed(token), _trimmed(cookie)
     if not (token and cookie):
         return None
     return {"token": token, "cookie": cookie, "username": username}
 
 
 def _api(token):
+    token = _trimmed(token)
     return {"token": token, "cookie": None, "username": None} if token else None
 
 
@@ -214,22 +220,16 @@ def _missing(session_required, have_api_token):
 
 
 def pick(gathered, session_required=True):
-    """The credentials to use. The script needs the session pair; a folder lookup
-    prefers a scoped API token when there is one."""
-    seen = []
+    """The credentials to use, from the first source that has suitable ones. The
+    script needs the session pair; a folder lookup takes either, and prefers the
+    scoped API token of a source that has both."""
+    have_api_token = False
     for source, found in gathered:
-        seen.append((source, found))
-        if session_required and found["session"]:
-            return _chosen(source, found["session"], "session")
-        if not session_required and found["api"]:
-            return _chosen(source, found["api"], "api")
-    if not session_required:
-        for source, found in seen:
-            if found["session"]:
-                return _chosen(source, found["session"], "session")
-    raise RuntimeError(
-        _missing(session_required, any(found["api"] for _, found in seen))
-    )
+        kind = "api" if found["api"] and not session_required else "session"
+        if found[kind]:
+            return _chosen(source, found[kind], kind)
+        have_api_token = have_api_token or bool(found["api"])
+    raise RuntimeError(_missing(session_required, have_api_token))
 
 
 def load_credentials(
@@ -260,10 +260,7 @@ def _inspect_environment(environ):
     missing = [n for n in (ENV_TOKEN, ENV_COOKIE) if not environ.get(n)]
     set_half = next((n for n in (ENV_TOKEN, ENV_COOKIE) if environ.get(n)), None)
     note = f"{set_half} is set but {missing[0]} is missing" if len(missing) == 1 else ""
-    found = _found(
-        _session(environ.get(ENV_TOKEN), environ.get(ENV_COOKIE)),
-        _api(environ.get(ENV_API_TOKEN)),
-    )
+    found = _from_environment(environ)
     if found is None:
         return SourceStatus("environment", "incomplete", detail=note)
     tiers = tuple(kind for kind in ("session", "api") if found[kind])

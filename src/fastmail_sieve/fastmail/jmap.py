@@ -30,6 +30,7 @@ READ_RETRY_STATUSES = (429, 502, 503, 504)
 WRITE_RETRY_STATUSES = (429,)
 RETRY_METHOD_ERRORS = ("serverFail", "serverUnavailable", "rateLimit")
 READ_ONLY_METHODS = re.compile(r"/(get|query|changes|queryChanges)$|^Validate/sieve$")
+HEADER_VALUE = re.compile(r"[\x21-\x7e\xa1-\xff][\x20-\x7e\xa0-\xff]*")
 
 
 def backoff(tries):
@@ -48,8 +49,10 @@ def _pause(tries):
 class _Retry(Retry):
     """Retry with a real pause before every retry (urllib3 retries a connection
     error at once), jitter, a ceiling on how long a `Retry-After` can make us
-    wait, and a deadline after which no new retry starts."""
+    wait, and a deadline after which no new retry starts. By default urllib3 also
+    retries any 413 or 503 that has a `Retry-After`, which would repeat a write."""
 
+    RETRY_AFTER_STATUS_CODES = frozenset(WRITE_RETRY_STATUSES)
     started = None
 
     def new(self, **kwargs):
@@ -146,6 +149,18 @@ def is_read_only(body):
     return bool(names) and all(READ_ONLY_METHODS.search(str(n)) for n in names)
 
 
+def _check_header_values(credentials):
+    """Refuse a value no header can carry: the HTTP libraries would quote it, and
+    so the login, in their error."""
+    for field in ("token", "cookie"):
+        value = credentials.get(field)
+        if value and not HEADER_VALUE.fullmatch(value):
+            raise RuntimeError(
+                f"The Fastmail {field} contains a line break, a leading space or "
+                "another character that cannot be sent: copy it again"
+            )
+
+
 def _check_url(url):
     parts = urllib.parse.urlparse(url)
     host = (parts.hostname or "").lower()
@@ -215,6 +230,7 @@ def jmap(url, credentials, body=None):
     Reads are retried with backoff when Fastmail is busy or unreachable; a write
     is retried only when it provably did not happen."""
     _check_url(url)
+    _check_header_values(credentials)
     headers = {}
     if credentials.get("cookie"):
         headers["Cookie"] = credentials["cookie"]

@@ -38,6 +38,17 @@ class InvokeTest(FastmailCase):
             invoke(CREDS, ["urn:core"], "Thing/get", {})
 
 
+class UnsendableCredentialsTest(unittest.TestCase):
+    def test_a_malformed_token_or_cookie_is_refused_without_showing_it(self):
+        for bad in (" SECRET", "SECRET\nx", "SECRET\r\nX: y", "SECRET\n", "SECRET…"):
+            for field in ("token", "cookie"):
+                with self.subTest(field=field, bad=bad):
+                    with self.assertRaises(RuntimeError) as raised:
+                        jmap(SESSION_URL, {**CREDS, field: bad})
+                    self.assertIn(f"The Fastmail {field}", str(raised.exception))
+                    self.assertNotIn("SECRET", str(raised.exception))
+
+
 API = "https://api.fastmail.com/x"
 READ = {"methodCalls": [["Thing/get", {}, "0"]]}
 WRITE = {"methodCalls": [["SieveBlocks/set", {}, "0"]]}
@@ -490,6 +501,17 @@ class RetryTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "HTTP 503"):
             self.call(WRITE)
         self.assertEqual(len(self.server.seen), 1)
+
+    def test_a_retry_after_does_not_make_a_write_repeatable(self):
+        for status in (413, 503):
+            with self.subTest(status=status):
+                self.server.seen.clear()
+                self.script(
+                    (status, {"Retry-After": "1"}, None), (200, None, {"ok": True})
+                )
+                with self.assertRaisesRegex(RuntimeError, f"HTTP {status}"):
+                    self.call(WRITE)
+                self.assertEqual(len(self.server.seen), 1)
 
     def test_a_write_is_not_repeated_when_the_answer_is_lost(self):
         self.script((None, None, None), (200, None, {"ok": True}))
