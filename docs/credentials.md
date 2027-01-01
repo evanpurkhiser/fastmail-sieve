@@ -12,7 +12,34 @@ below).
     Logging out of that session in Fastmail revokes them. How long a pair
     lasts is not documented by Fastmail.
 
-## Getting them
+## Sign in with a browser
+
+Install the optional browser extra in a desktop environment with an OS
+keychain. For example, in a virtual environment run
+
+```sh
+python -m pip install 'fastmail-sieve[browser]'
+playwright install chromium
+fastmail-sieve auth login
+```
+
+Sign in on Fastmail with your password and verification code, or choose
+a passkey if Chromium offers it. The temporary window has a fresh profile.
+Extensions and passkeys from your usual browser may be unavailable.
+
+The CLI waits up to five minutes for the Fastmail app to send an
+authenticated request to `https://api.fastmail.com/jmap/api/`. It takes
+the session token and cookie from that request and closes the window.
+Check the verified username before confirming the keychain update.
+Closing the window or declining storage leaves the saved login unchanged.
+To revoke the new session, log it out in Fastmail.
+
+Run `auth login` again when the session expires. Browser login requires
+a terminal and a direct macOS, Windows, Secret Service, libsecret or KWallet
+keyring backend. Environment variables and helper commands still take
+precedence over the keychain.
+
+## Import a session manually
 
 1. In a browser signed in to Fastmail, open Settings > Filters & Rules > Edit
    custom Sieve code, and open the developer tools on the Network tab.

@@ -33,7 +33,7 @@ Python 3.11 or newer. The command is also installed as `fmsieve`.
 ```sh
 mkdir my-sieve && cd my-sieve
 fastmail-sieve init              # rules/, variables.toml, .gitignore
-fastmail-sieve auth              # store your token and cookie (see Credentials)
+fastmail-sieve auth              # import a session, or use auth login with the browser extra
 fastmail-sieve init --remote     # once: add the managed blocks to Fastmail
 fastmail-sieve pull              # bring Fastmail's current blocks into rules/
 $EDITOR rules/middle.sieve

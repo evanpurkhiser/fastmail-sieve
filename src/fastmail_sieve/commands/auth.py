@@ -6,6 +6,7 @@ import click
 
 from fastmail_sieve.commands._options import invoke, progress_console
 from fastmail_sieve.fastmail.auth_input import parse_curl, validate_token
+from fastmail_sieve.fastmail.browser import sign_in
 from fastmail_sieve.fastmail.credentials import (
     ENV_COOKIE,
     ENV_TOKEN,
@@ -36,8 +37,39 @@ def command(ctx, stdin):
     """Store the browser session token (fma1-…) and cookie in the keychain. They
     are a full web session: treat them like a password. By default you are
     prompted for both with hidden input."""
+    if stdin and ctx.invoked_subcommand == "login":
+        raise click.UsageError("Choose either auth --stdin or auth login.")
     if ctx.invoked_subcommand is None:
         invoke(ctx, run, {"stdin": stdin})
+
+
+@command.command("login", short_help="sign in to Fastmail in a temporary browser")
+def login_command():
+    """Sign in with a passkey or your password and any second factor in
+    Fastmail. The CLI validates the resulting web session before asking to
+    store it in your OS keychain. Requires the browser extra and Chromium."""
+    if not sys.stdin.isatty():
+        raise click.UsageError("Browser sign-in needs an interactive terminal.")
+    # A chained backend can silently fall back to plaintext storage.
+    backend, _ = keychain_backend()
+    if backend not in {
+        "keyring.backends.macOS.Keyring",
+        "keyring.backends.Windows.WinVaultKeyring",
+        "keyring.backends.SecretService.Keyring",
+        "keyring.backends.libsecret.Keyring",
+        "keyring.backends.kwallet.DBusKeyring",
+    }:
+        raise click.ClickException(
+            "Browser sign-in requires a direct OS keychain. Check auth status "
+            "or use auth to import a session manually."
+        )
+
+    progress_console().print(
+        "Sign in to Fastmail in the new window. This gives fastmail-sieve "
+        "a full web session. Close the window to cancel."
+    )
+    token, cookie = sign_in()
+    _save(token, cookie, ask=True)
 
 
 @command.command(
@@ -90,16 +122,26 @@ def clean_cookie(raw):
 
 
 def run(args, project):
+    _save(*_collect(args))
+    return 0
+
+
+def _save(token, cookie, *, ask=False):
     console = progress_console()
-    token, cookie = _collect(args)
     username = _username(token, cookie)
+    if ask:
+        click.confirm(
+            f"Store the full Fastmail session for {username!r} in the keychain, "
+            "replacing any saved login?",
+            err=True,
+            abort=True,
+        )
     store_keychain(username, token, cookie)
     console.print(
         f"✓ Stored credentials for {username} in the keychain",
         style="green",
         markup=False,
     )
-    return 0
 
 
 def run_clear(args, project):

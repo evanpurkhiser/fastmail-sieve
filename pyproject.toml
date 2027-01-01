@@ -31,6 +31,9 @@ dependencies = [
 ]
 dynamic = ["version"]
 
+[project.optional-dependencies]
+browser = ["playwright>=1.50,<2"]
+
 [project.urls]
 Homepage = "https://github.com/hugoh/fastmail-sieve"
 Issues = "https://github.com/hugoh/fastmail-sieve/issues"
@@ -43,6 +46,7 @@ fmsieve = "fastmail_sieve.cli:main"
 [dependency-groups]
 dev = [
   "coverage>=7.6",
+  "playwright>=1.50,<2",
   "responses>=0.25",
   "ruff>=0.17.5",
   "ty>=0.0.104",
