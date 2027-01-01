@@ -12,6 +12,28 @@ below).
     Logging out of that session in Fastmail revokes them. How long a pair
     lasts is not documented by Fastmail.
 
+## Sign in from a terminal
+
+The experimental `fastmail-sieve auth login` command uses Fastmail’s
+undocumented web login over HTTPS. It prompts for your username, password
+and a six-digit code from your authenticator. Enter a current code only
+when prompted. Keep the TOTP secret in your authenticator.
+
+To check access without saving a session locally, run
+`fastmail-sieve auth login --check`. This reads the Sieve script without
+printing or modifying it. A successful login can leave a session active
+on Fastmail even when you decline to save it. Revoke it in Fastmail
+when you finish testing.
+
+To save a session, run `fastmail-sieve auth login` and confirm the account.
+The command requires a direct OS keychain backend and saves the session
+token and cookie alongside the account name. Environment and helper
+credentials take precedence over this login.
+
+The command stops on redirects, unsupported challenges and failed
+verification. For accounts that use other sign-in methods, use the
+manual import below.
+
 ## Getting them
 
 1. In a browser signed in to Fastmail, open Settings > Filters & Rules > Edit
