@@ -24,6 +24,7 @@ classifiers = [
 dependencies = [
   "click>=8.1,<9",
   "keyring>=25",
+  "pyotp>=2.12.5,<3",
   "requests>=2.32,<3",
   "rich>=15,<16",
   "sievelib>=1.7,<1.8",

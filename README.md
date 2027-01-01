@@ -50,6 +50,7 @@ Run `fastmail-sieve COMMAND --help` for the options of each command.
 |---------|------|
 | `init` | Create `rules/`, `variables.toml` and a `.gitignore` line; `--remote` also adds the managed blocks to Fastmail's script |
 | `auth` | Check the token and cookie against Fastmail and store them in the keychain |
+| `auth login` | Sign in with a password and TOTP. Use `--check` to verify Sieve read access without saving the session |
 | `doctor` | Check the project files, the credentials and what Fastmail lets them do |
 | `pull` | Overwrite the three fragments with Fastmail's managed blocks |
 | `push` | Check everything, show the diff, ask, push, then verify |

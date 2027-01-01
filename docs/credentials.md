@@ -16,8 +16,13 @@ below).
 
 The experimental `fastmail-sieve auth login` command uses Fastmail’s
 undocumented web login over HTTPS. It prompts for your username, password
-and a six-digit code from your authenticator. Enter a current code only
-when prompted. Keep the TOTP secret in your authenticator.
+and a six-digit code from your authenticator.
+
+To generate the code locally, run `fastmail-sieve auth login --prompt-totp-secret`.
+Enter the Base32 secret or an `otpauth://totp/` setup URI at the hidden
+prompt. Keep it out of command arguments and shell history. The CLI sends
+only the generated code for the second factor and never saves the secret.
+You can combine this flag with `--check`.
 
 To check access without saving a session locally, run
 `fastmail-sieve auth login --check`. This reads the Sieve script without
@@ -33,6 +38,45 @@ credentials take precedence over this login.
 The command stops on redirects, unsupported challenges and failed
 verification. For accounts that use other sign-in methods, use the
 manual import below.
+
+### Unattended login
+
+Set `FASTMAIL_SIEVE_USERNAME`, `FASTMAIL_SIEVE_PASSWORD` and
+`FASTMAIL_SIEVE_TOTP_SECRET` in the login process's environment and run
+`fastmail-sieve auth login --check`. Only `auth login` reads these variables.
+Use `--yes` in place of `--check` to replace the saved session in the OS
+keychain without confirmation. Choose one of these modes when piping input.
+
+You can override the username with `--username` and pipe either or both
+secrets. For example, with shell variables from a secret manager,
+
+```sh
+printf '%s\n' "$password" "$totp_secret" |
+  fastmail-sieve auth login --username "$username" \
+    --password-stdin --totp-secret-stdin --check
+```
+
+Each stdin flag overrides its environment variable and consumes one nonempty
+line. With both flags, send the password first and the secret second, regardless
+of flag order. Close the pipe after the last line. With one flag, supply the
+other secret through the environment. Keep both secrets out of command
+arguments, shell tracing and logs.
+
+### From Python
+
+Pass the credentials returned by `login` directly to the Sieve functions.
+
+```python
+from fastmail_sieve.fastmail.blocks import get_script
+from fastmail_sieve.fastmail.login import login
+
+credentials = login(username, password, totp_secret)
+script = get_script(credentials)
+```
+
+`login` takes a Base32 secret or setup URI, raises `RuntimeError` on login
+failure and leaves the keychain untouched. Reuse the credentials for later
+calls in the same run. Keep the returned token and cookie private.
 
 ## Getting them
 

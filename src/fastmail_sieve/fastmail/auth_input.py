@@ -1,5 +1,8 @@
 import re
 
+import pyotp
+from pyotp.exceptions import InsecureSecretWarning
+
 TOKEN_PREFIX = "fma1-"
 BEARER = re.compile(r"[Aa]uthorization:\s*Bearer\s+([^\s'\"\\]+)")
 COOKIE_HEADER = re.compile(r"""(?:-H|--header)\s+\$?(['"])\s*[Cc]ookie:\s*(.*?)\1""")
@@ -39,3 +42,23 @@ def parse_curl(text):
             "No Cookie header (or -b/--cookie option) found in the pasted command"
         )
     return clean_token(bearer.group(1)), cookie.group(2).strip()
+
+
+def parse_totp(raw: str) -> pyotp.TOTP:
+    """Parse a six-digit authenticator without exposing the seed in errors."""
+    value = raw.strip()
+    try:
+        generator = (
+            pyotp.parse_uri(value)
+            if value.startswith("otpauth://")
+            else pyotp.TOTP("".join(value.split()))
+        )
+        if not isinstance(generator, pyotp.TOTP) or generator.digits != 6:
+            raise ValueError
+        return generator
+    except InsecureSecretWarning:
+        raise RuntimeError("The TOTP secret is shorter than 128 bits.") from None
+    except (ValueError, TypeError, OverflowError):
+        raise RuntimeError(
+            "Enter a Base32 TOTP secret or a six-digit otpauth://totp/ URI."
+        ) from None

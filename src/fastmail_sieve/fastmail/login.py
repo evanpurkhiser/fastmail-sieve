@@ -1,4 +1,4 @@
-"""One interactive Fastmail login. No password or code retries."""
+"""One Fastmail login. No password or code retries."""
 
 import json
 import re
@@ -6,7 +6,7 @@ from collections.abc import Callable
 
 import requests
 
-from fastmail_sieve.fastmail.auth_input import validate_token
+from fastmail_sieve.fastmail.auth_input import parse_totp, validate_token
 from fastmail_sieve.fastmail.jmap import (
     CONNECT_TIMEOUT_SECONDS,
     SESSION_URL,
@@ -70,9 +70,22 @@ def _answer(session, step, method, prompt):
     return _post(session, url, payload)
 
 
-def login(
+def login(username: str, password: str, totp_secret: str) -> dict[str, str]:
+    """Return in-memory credentials for get_script and other Fastmail calls.
+
+    Accept a Base32 secret or an otpauth://totp/ URI. Generate the code only
+    when challenged. A failed login raises RuntimeError.
+    """
+    if not username.strip() or not password:
+        raise RuntimeError("A Fastmail username and password are required.")
+
+    totp = parse_totp(totp_secret)
+    return login_with_prompts(lambda: username.strip(), lambda: password, totp.now)
+
+
+def login_with_prompts(
     username: Callable[[], str], password: Callable[[], str], totp: Callable[[], str]
-) -> tuple[str, str]:
+) -> dict[str, str]:
     """Ask for each input only when Fastmail offers its challenge."""
     with requests.Session() as session:
         session.trust_env = False
@@ -97,4 +110,4 @@ def login(
         cookie = request.headers.get("Cookie")
         if not isinstance(token, str) or not isinstance(cookie, str) or not cookie:
             raise RuntimeError(INVALID)
-        return validate_token(token), cookie
+        return {"token": validate_token(token), "cookie": cookie}

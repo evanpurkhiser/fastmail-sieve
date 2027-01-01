@@ -6,7 +6,7 @@ import warnings
 import click
 
 from fastmail_sieve.commands._options import invoke, progress_console
-from fastmail_sieve.fastmail.auth_input import parse_curl, validate_token
+from fastmail_sieve.fastmail.auth_input import parse_curl, parse_totp, validate_token
 from fastmail_sieve.fastmail.blocks import get_script
 from fastmail_sieve.fastmail.credentials import (
     ENV_COOKIE,
@@ -19,8 +19,12 @@ from fastmail_sieve.fastmail.credentials import (
     store_keychain,
 )
 from fastmail_sieve.fastmail.jmap import SESSION_URL, jmap
-from fastmail_sieve.fastmail.login import login
+from fastmail_sieve.fastmail.login import login, login_with_prompts
 from fastmail_sieve.ui.tables import echo
+
+ENV_USERNAME = "FASTMAIL_SIEVE_USERNAME"
+ENV_PASSWORD = "FASTMAIL_SIEVE_PASSWORD"
+ENV_TOTP_SECRET = "FASTMAIL_SIEVE_TOTP_SECRET"
 
 
 @click.group(
@@ -54,11 +58,11 @@ def _hidden(label):
             raise click.ClickException("Cannot hide input on this terminal.") from None
 
 
-def _verify_login(token, cookie, check):
+def _verify_login(credentials, check):
     try:
-        account = _username(token, cookie)
+        account = _username(**credentials)
         if check:
-            get_script({"token": token, "cookie": cookie})
+            get_script(credentials)
         return account
     except (RuntimeError, ValueError, OSError, LookupError, TypeError, AttributeError):
         # Session and Sieve error details can contain private account data.
@@ -68,22 +72,101 @@ def _verify_login(token, cookie, check):
 
 
 @command.command(
-    "login", short_help="sign in with your password and authenticator code"
+    "login",
+    short_help="sign in with your password and authenticator code",
+    context_settings={"allow_extra_args": True, "ignore_unknown_options": True},
 )
 @click.option(
-    "--check",
-    is_flag=True,
-    help="Verify access to your Sieve script without storing the session.",
+    "--username", envvar=ENV_USERNAME, show_envvar=True, help="Fastmail username"
 )
-def login_command(check):
-    """Complete a fresh two-step login to Fastmail over HTTPS.
+@click.option(
+    "--password-stdin",
+    is_flag=True,
+    help=f"read the password from stdin instead of {ENV_PASSWORD}",
+)
+@click.option(
+    "--totp-secret-stdin",
+    is_flag=True,
+    help=f"read the TOTP secret from stdin instead of {ENV_TOTP_SECRET}",
+)
+@click.option(
+    "--prompt-totp-secret",
+    is_flag=True,
+    help="ask for a Base32 secret or setup URI instead of a code",
+)
+@click.option(
+    "--check", is_flag=True, help="verify Sieve read access without saving the session"
+)
+@click.option("--yes", is_flag=True, help="replace the saved login without asking")
+@click.pass_context
+def login_command(ctx, **options):
+    """Sign in to Fastmail over HTTPS. With both stdin flags, pipe the
+    password first, then the TOTP secret, one per line in that order.
+    Without a terminal, choose --check or --yes."""
+    # Click's default error would echo a misplaced secret.
+    if ctx.args:
+        raise click.UsageError("Unexpected arguments. Use the stdin flags for secrets.")
+    invoke(ctx, run_login, options)
 
-    The saved session grants full web access. The password and one-time
-    code are used only for this login.
-    """
-    if not sys.stdin.isatty():
-        raise click.UsageError("Login needs an interactive terminal.")
-    if not check and keychain_backend()[0] not in {
+
+def _secret_line(label):
+    value = sys.stdin.readline().rstrip("\r\n")
+    if not value:
+        raise click.UsageError(f"Expected a nonempty {label} line on stdin.")
+    return value
+
+
+def _sign_in(args):
+    terminal = sys.stdin.isatty()
+    piped = args.password_stdin or args.totp_secret_stdin
+    if terminal and piped:
+        raise click.UsageError("Pipe the requested secrets or use the hidden prompts.")
+    if not terminal and args.prompt_totp_secret:
+        raise click.UsageError("--prompt-totp-secret requires a terminal.")
+
+    username = (args.username or "").strip()
+    if username.startswith("--"):
+        raise click.UsageError("Supply the username after --username.")
+
+    password = (
+        _secret_line("password")
+        if args.password_stdin
+        else os.environ.get(ENV_PASSWORD)
+    )
+    secret = (
+        _secret_line("TOTP secret")
+        if args.totp_secret_stdin
+        else os.environ.get(ENV_TOTP_SECRET)
+    )
+    if piped and sys.stdin.read(1):
+        raise click.UsageError("Unexpected extra input after the requested secrets.")
+    if username and password and secret and not args.prompt_totp_secret:
+        return login(username, password, secret)
+    if not terminal:
+        raise click.UsageError(
+            "Supply a username, password and TOTP secret for unattended login."
+        )
+
+    def authenticator_code():
+        if args.prompt_totp_secret:
+            return parse_totp(_hidden("TOTP secret or setup URI")).now()
+        if secret:
+            return parse_totp(secret).now()
+        return _hidden("Authenticator code")
+
+    return login_with_prompts(
+        lambda: username or click.prompt("Fastmail username", err=True).strip(),
+        lambda: password or _hidden("Password"),
+        authenticator_code,
+    )
+
+
+def run_login(args, project):
+    if args.check and args.yes:
+        raise click.UsageError("Choose either --check or --yes.")
+    if not sys.stdin.isatty() and not (args.check or args.yes):
+        raise click.UsageError("Unattended login requires --check or --yes.")
+    if not args.check and keychain_backend()[0] not in {
         "keyring.backends.macOS.Keyring",
         "keyring.backends.Windows.WinVaultKeyring",
         "keyring.backends.SecretService.Keyring",
@@ -94,23 +177,21 @@ def login_command(check):
             "Login requires a direct OS keychain. Use --check to verify access only."
         )
 
-    token, cookie = login(
-        lambda: click.prompt("Fastmail username", err=True).strip(),
-        lambda: _hidden("Password"),
-        lambda: _hidden("Authenticator code"),
-    )
-    account = _verify_login(token, cookie, check)
-    if check:
+    credentials = _sign_in(args)
+    account = _verify_login(credentials, args.check)
+    if args.check:
         click.echo("Verified Sieve read access. No session saved locally.", err=True)
-        return
+        return 0
 
-    click.confirm(
-        f"Store the full Fastmail session for {account!r}, replacing any saved login?",
-        err=True,
-        abort=True,
-    )
-    store_keychain(account, token, cookie)
+    if not args.yes:
+        click.confirm(
+            f"Store the full Fastmail session for {account!r}, replacing any saved login?",
+            err=True,
+            abort=True,
+        )
+    store_keychain(account, credentials["token"], credentials["cookie"])
     click.echo("Saved the session in the keychain.", err=True)
+    return 0
 
 
 @command.command(
